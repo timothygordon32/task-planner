@@ -5,7 +5,7 @@ import sys
 
 from dotenv import load_dotenv
 
-from task_planner.api import close_task, get_inbox_id, iter_tasks
+from task_planner.api import close_task, delete_task, get_inbox_id, iter_tasks
 
 # Todoist priority=4 is P1 (urgent); priority=1 is P4 (no priority)
 _PRIORITY_EMOJI = {4: "🔴", 3: "🟡", 2: "🔵", 1: "⚪"}
@@ -21,12 +21,40 @@ def _all_terms_match(content, terms):
     return all(term in normalized for term in terms)
 
 
+def _resolve_task(headers, inbox_id, query_words):
+    """Return the single matching task, or exit with a helpful message."""
+    terms = _normalize(" ".join(query_words)).split()
+    all_tasks = list(iter_tasks(headers, inbox_id))
+
+    depth_map = {}
+    for task in all_tasks:
+        pid = task.get("parent_id")
+        depth_map[task["id"]] = depth_map[pid] + 1 if pid else 0
+
+    matches = [t for t in all_tasks if _all_terms_match(t["content"], terms)]
+
+    if not matches:
+        sys.exit(f"No tasks match: {' '.join(terms)!r}")
+
+    if len(matches) > 1:
+        print(f"Ambiguous — {len(matches)} tasks match {' '.join(terms)!r}:", file=sys.stderr)
+        for task in matches:
+            depth = depth_map[task["id"]]
+            emoji = _PRIORITY_EMOJI.get(task.get("priority", 1), "⚪")
+            print("  " * depth + f"- {emoji} {task['content']}", file=sys.stderr)
+        sys.exit(1)
+
+    return matches[0]
+
+
 def main():
     parser = argparse.ArgumentParser(prog="tasks")
     subparsers = parser.add_subparsers(dest="command")
     subparsers.add_parser("show")
     complete_parser = subparsers.add_parser("complete")
     complete_parser.add_argument("query", nargs="+")
+    delete_parser = subparsers.add_parser("delete")
+    delete_parser.add_argument("query", nargs="+")
 
     args = parser.parse_args()
     if args.command == "show":
@@ -43,38 +71,20 @@ def main():
             depth_map[task["id"]] = depth
             emoji = _PRIORITY_EMOJI.get(task.get("priority", 1), "⚪")
             print("  " * depth + f"- {emoji} {task['content']}", flush=True)
-    elif args.command == "complete":
+    elif args.command in ("complete", "delete"):
         load_dotenv()
         api_key = os.getenv("TODOIST_API_KEY")
         if not api_key:
             sys.exit("TODOIST_API_KEY not set")
         headers = {"Authorization": f"Bearer {api_key}"}
         inbox_id = get_inbox_id(headers)
-
-        terms = _normalize(" ".join(args.query)).split()
-        all_tasks = list(iter_tasks(headers, inbox_id))
-
-        depth_map = {}
-        for task in all_tasks:
-            pid = task.get("parent_id")
-            depth_map[task["id"]] = depth_map[pid] + 1 if pid else 0
-
-        matches = [t for t in all_tasks if _all_terms_match(t["content"], terms)]
-
-        if not matches:
-            sys.exit(f"No tasks match: {' '.join(terms)!r}")
-
-        if len(matches) > 1:
-            print(f"Ambiguous — {len(matches)} tasks match {' '.join(terms)!r}:", file=sys.stderr)
-            for task in matches:
-                depth = depth_map[task["id"]]
-                emoji = _PRIORITY_EMOJI.get(task.get("priority", 1), "⚪")
-                print("  " * depth + f"- {emoji} {task['content']}", file=sys.stderr)
-            sys.exit(1)
-
-        task = matches[0]
-        close_task(headers, task["id"])
-        print(f"Completed: {task['content']}")
+        task = _resolve_task(headers, inbox_id, args.query)
+        if args.command == "complete":
+            close_task(headers, task["id"])
+            print(f"Completed: {task['content']}")
+        else:
+            delete_task(headers, task["id"])
+            print(f"Deleted: {task['content']}")
     else:
         parser.print_help()
 

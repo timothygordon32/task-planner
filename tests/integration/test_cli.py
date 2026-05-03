@@ -147,3 +147,26 @@ def test_complete_matches_all_terms_ignoring_punctuation(api_key):
 
     task_ids = [t["id"] for t in iter_tasks(headers, inbox_id)]
     assert task_id not in task_ids
+
+
+@pytest.mark.integration
+def test_delete_removes_unique_matching_task(api_key):
+    suffix = uuid.uuid4().hex[:8]
+    name = f"[integration-test] delete me {suffix}"
+    headers = {"Authorization": f"Bearer {api_key}"}
+    inbox_id = get_inbox_id(headers)
+
+    r = requests.post(f"{BASE_URL}/tasks", headers=headers,
+                      json={"content": name, "project_id": inbox_id})
+    assert r.status_code == 200
+    task_id = r.json()["id"]
+
+    result = subprocess.run(
+        [sys.executable, "-m", "task_planner.cli", "delete", f"delete me {suffix}"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+
+    task_ids = [t["id"] for t in iter_tasks(headers, inbox_id)]
+    assert task_id not in task_ids

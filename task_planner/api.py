@@ -17,6 +17,11 @@ def close_task(headers, task_id):
     r.raise_for_status()
 
 
+def delete_task(headers, task_id):
+    r = requests.delete(f"{BASE_URL}/tasks/{task_id}", headers=headers)
+    r.raise_for_status()
+
+
 def iter_tasks(headers, project_id):
     cursor = None
     while True:
