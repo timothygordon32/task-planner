@@ -89,3 +89,37 @@ def test_create_p1_task_at_top_of_inbox(api_key):
 
     # Cleanup only runs if all assertions pass; failures leave the task in place
     requests.delete(f"{BASE_URL}/tasks/{task_id}", headers=headers)
+
+
+@pytest.mark.integration
+def test_create_subtask_under_parent(api_key):
+    suffix = uuid.uuid4().hex[:8]
+    parent_name = f"[integration-test] parent task {suffix}"
+    child_name = f"[integration-test] subtask of {suffix}"
+    headers = {"Authorization": f"Bearer {api_key}"}
+    inbox_id = _get_inbox_id(headers)
+
+    parent_r = requests.post(
+        f"{BASE_URL}/tasks",
+        headers=headers,
+        json={"content": parent_name, "project_id": inbox_id},
+    )
+    assert parent_r.status_code == 200
+    parent_id = parent_r.json()["id"]
+
+    child_r = requests.post(
+        f"{BASE_URL}/tasks",
+        headers=headers,
+        json={"content": child_name, "parent_id": parent_id},
+    )
+    assert child_r.status_code == 200
+    child_id = child_r.json()["id"]
+
+    tasks = _get_inbox_tasks(headers, inbox_id)
+    child = next((t for t in tasks if t["id"] == child_id), None)
+    assert child is not None, "Subtask not found in inbox task list"
+    assert child["parent_id"] == parent_id
+
+    # Cleanup only runs if all assertions pass; failures leave the tasks in place
+    requests.delete(f"{BASE_URL}/tasks/{child_id}", headers=headers)
+    requests.delete(f"{BASE_URL}/tasks/{parent_id}", headers=headers)
